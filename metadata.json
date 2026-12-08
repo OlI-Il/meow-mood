@@ -1,0 +1,6 @@
+{
+  "name": "meow mood",
+  "description": "极简猫咪情绪与健康状态拍照评估应用",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
