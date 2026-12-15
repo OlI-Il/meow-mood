@@ -88,6 +88,10 @@ val DarkUncertainBorder = Color(0xFF454843)
 // Viewfinder Frame
 val ViewfinderDarkFrame = Color(0xFF141514)
 
+// Polaroid Warm White Paper & Deep Brown Ink
+val PolaroidWarmWhite = Color(0xFFFBFAF6)
+val PolaroidDeepBrown = Color(0xFF5A3D28)
+
 @Immutable
 data class AuraWellnessColors(
     val defaultGlowLeft: Color,
@@ -114,7 +118,10 @@ data class AuraWellnessColors(
     val uncertainContainer: Color,
     val uncertainContent: Color,
     val uncertainBorder: Color,
-    val cardShadow: Color
+    val cardShadow: Color,
+    val polaroidPaper: Color,
+    val polaroidInk: Color,
+    val polaroidShadow: Color
 )
 
 val LightAuraWellnessColors = AuraWellnessColors(
@@ -142,7 +149,10 @@ val LightAuraWellnessColors = AuraWellnessColors(
     uncertainContainer = LightUncertainContainer,
     uncertainContent = LightUncertainText,
     uncertainBorder = LightUncertainBorder,
-    cardShadow = SoftShadowTint
+    cardShadow = SoftShadowTint,
+    polaroidPaper = PolaroidWarmWhite,
+    polaroidInk = PolaroidDeepBrown,
+    polaroidShadow = Color.Black
 )
 
 val DarkAuraWellnessColors = AuraWellnessColors(
@@ -170,5 +180,8 @@ val DarkAuraWellnessColors = AuraWellnessColors(
     uncertainContainer = DarkUncertainContainer,
     uncertainContent = DarkUncertainText,
     uncertainBorder = DarkUncertainBorder,
-    cardShadow = Color.Black
+    cardShadow = Color.Black,
+    polaroidPaper = PolaroidWarmWhite,
+    polaroidInk = PolaroidDeepBrown,
+    polaroidShadow = Color.Black
 )

@@ -8,8 +8,11 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
+import com.example.ai.CatAssessmentAnalyzer
 import com.example.ai.CatVisionAnalyzer
 import com.example.model.CatAssessUiState
+import com.example.model.HistoryViewMode
+import com.example.util.SavedCatRecord
 import com.example.util.SavedRecordStore
 import com.example.util.ShareCardGenerator
 import com.example.util.ShareCardOutcome
@@ -25,8 +28,10 @@ import kotlinx.coroutines.launch
 private const val TAG = "CatAssessViewModel"
 
 class CatAssessViewModel(
-    private val analyzer: CatVisionAnalyzer = CatVisionAnalyzer()
+    private val analyzer: CatAssessmentAnalyzer
 ) : ViewModel() {
+
+    constructor() : this(CatVisionAnalyzer())
 
     private val _uiState = MutableStateFlow<CatAssessUiState>(CatAssessUiState.Previewing)
     val uiState: StateFlow<CatAssessUiState> = _uiState.asStateFlow()
@@ -41,10 +46,14 @@ class CatAssessViewModel(
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
     private var activeJob: Job? = null
-    private var saveJob: Job? = null
     private var shareJob: Job? = null
+    private var saveCardJob: Job? = null
+    private var historyJob: Job? = null
     private var toastJob: Job? = null
+    private var lastAppContext: Context? = null
     private var lastCapturedBitmap: Bitmap? = null
+    private var cachedHistoryRecords: List<SavedCatRecord> = emptyList()
+    private var selectedHistoryViewMode: HistoryViewMode = HistoryViewMode.POLAROID
 
     fun toggleFlash() {
         if (!_isFrontCamera.value) {
@@ -60,22 +69,29 @@ class CatAssessViewModel(
         }
     }
 
-    fun analyzeBitmap(bitmap: Bitmap) {
+    fun analyzeBitmap(bitmap: Bitmap, context: Context? = null) {
         activeJob?.cancel()
+        context?.applicationContext?.let { lastAppContext = it }
+        val appContext = context?.applicationContext ?: lastAppContext
         lastCapturedBitmap = bitmap
         activeJob = viewModelScope.launch {
             _uiState.value = CatAssessUiState.Analyzing(bitmap)
             try {
                 val assessment = analyzer.analyze(bitmap)
+                val saved = autoSaveIfValid(appContext, bitmap, assessment)
                 _uiState.value = CatAssessUiState.Result(
                     capturedBitmap = bitmap,
-                    assessment = assessment
+                    assessment = assessment,
+                    isSaved = saved
                 )
+                if (saved && appContext != null) {
+                    showToast(appContext.getString(R.string.toast_record_saved))
+                }
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Cat assessment timed out after fallback attempt", e)
                 _uiState.value = CatAssessUiState.Error(
                     capturedBitmap = bitmap,
-                    message = "分析响应超时，请检查网络后重试。"
+                    message = "分析超时，请检查网络后重试。"
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -92,21 +108,27 @@ class CatAssessViewModel(
     fun analyzeUri(context: Context, uri: Uri) {
         activeJob?.cancel()
         val appContext = context.applicationContext
+        lastAppContext = appContext
         activeJob = viewModelScope.launch {
             try {
                 val bitmap = com.example.util.ImageProcessor.uriToScaledBitmap(appContext, uri)
                 lastCapturedBitmap = bitmap
                 _uiState.value = CatAssessUiState.Analyzing(bitmap)
                 val assessment = analyzer.analyze(bitmap)
+                val saved = autoSaveIfValid(appContext, bitmap, assessment)
                 _uiState.value = CatAssessUiState.Result(
                     capturedBitmap = bitmap,
-                    assessment = assessment
+                    assessment = assessment,
+                    isSaved = saved
                 )
+                if (saved) {
+                    showToast(appContext.getString(R.string.toast_record_saved))
+                }
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Cat assessment from gallery timed out", e)
                 _uiState.value = CatAssessUiState.Error(
                     capturedBitmap = lastCapturedBitmap,
-                    message = "分析响应超时，请检查网络后重试。"
+                    message = "分析超时，请检查网络后重试。"
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -120,34 +142,27 @@ class CatAssessViewModel(
         }
     }
 
-    fun analyzeTestResource(context: Context, resId: Int) {
-        activeJob?.cancel()
-        val appContext = context.applicationContext
-        activeJob = viewModelScope.launch {
-            try {
-                val bitmap = com.example.util.ImageProcessor.drawableToScaledBitmap(appContext, resId)
-                lastCapturedBitmap = bitmap
-                _uiState.value = CatAssessUiState.Analyzing(bitmap)
-                val assessment = analyzer.analyze(bitmap)
-                _uiState.value = CatAssessUiState.Result(
-                    capturedBitmap = bitmap,
-                    assessment = assessment
-                )
-            } catch (e: TimeoutCancellationException) {
-                Log.e(TAG, "Test photo assessment timed out", e)
-                _uiState.value = CatAssessUiState.Error(
-                    capturedBitmap = lastCapturedBitmap,
-                    message = "分析响应超时，请检查网络后重试。"
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "Test photo assessment failed", e)
-                _uiState.value = CatAssessUiState.Error(
-                    capturedBitmap = lastCapturedBitmap,
-                    message = formatAssessmentError(e)
-                )
-            }
+    private suspend fun autoSaveIfValid(
+        appContext: Context?,
+        bitmap: Bitmap,
+        assessment: com.example.model.CatAssessment
+    ): Boolean {
+        if (appContext == null || !assessment.isCatDetected) {
+            return false
+        }
+        return try {
+            val savedRecord = SavedRecordStore.saveRecord(
+                context = appContext,
+                bitmap = bitmap,
+                assessment = assessment
+            )
+            cachedHistoryRecords = listOf(savedRecord) + cachedHistoryRecords
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to auto-save record locally", e)
+            false
         }
     }
 
@@ -156,73 +171,78 @@ class CatAssessViewModel(
         val lower = raw.lowercase()
         return when {
             "prepayment" in lower || "credits are depleted" in lower ->
-                "当前项目的 AI Studio 预付费额度已用尽，请前往 https://ai.studio/projects 检查并管理项目计费额度后重试。\n\n原始信息：$raw"
+                "服务额度已用尽，请稍后再试。"
             "app check" in lower || "403" in lower ->
-                "应用安全校验（App Check）未通过，请确认 Firebase 配置或重启应用后重试。\n\n原始信息：$raw"
+                "安全校验未通过，请重启应用后重试。"
             "quota" in lower || "429" in lower || "resource_exhausted" in lower ->
-                "当前请求过于频繁或已达配额上限，请稍后再试。\n\n原始信息：$raw"
-            raw.isNotBlank() -> raw
-            else -> "评估服务暂时不可用，请稍后重试。"
+                "请求过于频繁，请稍后再试。"
+            "network" in lower || "timeout" in lower || "unable to resolve host" in lower ->
+                "网络不稳定，请检查网络后重试。"
+            else -> "服务暂不可用，请稍后重试。"
         }
     }
 
-    fun retryLast() {
+    fun retryLast(context: Context? = null) {
         val bitmap = lastCapturedBitmap ?: run {
             resetToPreview()
             return
         }
-        analyzeBitmap(bitmap)
+        analyzeBitmap(bitmap, context)
     }
 
-    fun reportCaptureError(message: String) {
-        activeJob?.cancel()
-        _uiState.value = CatAssessUiState.Error(
-            capturedBitmap = lastCapturedBitmap,
-            message = message
-        )
-    }
-
-    fun saveCurrentRecord(context: Context) {
-        val current = _uiState.value as? CatAssessUiState.Result ?: return
-        if (current.isSaved || saveJob?.isActive == true) return
-        val appContext = context.applicationContext
-        saveJob = viewModelScope.launch {
-            try {
-                SavedRecordStore.saveRecord(
-                    context = appContext,
-                    bitmap = current.capturedBitmap,
-                    moodTitle = current.assessment.moodTitle,
-                    pettingScore = current.assessment.pettingScore
-                )
-                val latest = _uiState.value
-                if (latest is CatAssessUiState.Result && latest.assessment == current.assessment) {
-                    _uiState.value = latest.copy(isSaved = true)
-                }
-                showToast(appContext.getString(R.string.toast_record_saved))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to save record locally", e)
-                showToast("保存失败，请重试")
-            }
-        }
-    }
 
     fun shareCurrentResult(
         context: Context,
         onLaunchChooser: (Intent) -> Unit
     ) {
         val current = _uiState.value as? CatAssessUiState.Result ?: return
+        if (!current.assessment.isCatDetected) {
+            return
+        }
+        shareAssessment(
+            context = context,
+            catBitmap = current.capturedBitmap,
+            assessment = current.assessment,
+            onLaunchChooser = onLaunchChooser
+        )
+    }
+
+    fun shareHistoryDetail(
+        context: Context,
+        onLaunchChooser: (Intent) -> Unit
+    ) {
+        val current = _uiState.value as? CatAssessUiState.HistoryDetail ?: return
+        val bitmap = current.photoBitmap ?: run {
+            showToast("照片缺失，无法分享")
+            return
+        }
+        shareAssessment(
+            context = context,
+            catBitmap = bitmap,
+            assessment = current.record.assessment,
+            timestampMillis = current.record.timestampMillis.takeIf { it > 0L } ?: System.currentTimeMillis(),
+            onLaunchChooser = onLaunchChooser
+        )
+    }
+
+    private fun shareAssessment(
+        context: Context,
+        catBitmap: Bitmap,
+        assessment: com.example.model.CatAssessment,
+        onLaunchChooser: (Intent) -> Unit,
+        timestampMillis: Long = System.currentTimeMillis()
+    ) {
         if (shareJob?.isActive == true) return
         val appContext = context.applicationContext
         shareJob = viewModelScope.launch {
             try {
                 val outcome = ShareCardGenerator.prepareShare(
                     context = appContext,
-                    catBitmap = current.capturedBitmap,
-                    assessment = current.assessment,
+                    catBitmap = catBitmap,
+                    assessment = assessment,
                     chooserTitle = appContext.getString(R.string.share_chooser_title),
-                    fallbackSavedMessage = appContext.getString(R.string.toast_share_image_saved)
+                    fallbackSavedMessage = appContext.getString(R.string.toast_share_image_saved),
+                    timestampMillis = timestampMillis
                 )
                 when (outcome) {
                     is ShareCardOutcome.SharedViaSystem -> {
@@ -232,8 +252,9 @@ class CatAssessViewModel(
                             Log.w(TAG, "System share chooser failed; falling back to local save", e)
                             ShareCardGenerator.saveFallbackImage(
                                 context = appContext,
-                                catBitmap = current.capturedBitmap,
-                                assessment = current.assessment
+                                catBitmap = catBitmap,
+                                assessment = assessment,
+                                timestampMillis = timestampMillis
                             )
                             showToast(appContext.getString(R.string.toast_share_image_saved))
                         }
@@ -246,7 +267,59 @@ class CatAssessViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to generate share card", e)
-                showToast("分享卡片生成失败，请重试")
+                showToast("分享失败，请重试")
+            }
+        }
+    }
+
+    fun saveCurrentResultCard(context: Context) {
+        val current = _uiState.value as? CatAssessUiState.Result ?: return
+        if (!current.assessment.isCatDetected) {
+            return
+        }
+        saveAssessmentCard(
+            context = context,
+            catBitmap = current.capturedBitmap,
+            assessment = current.assessment
+        )
+    }
+
+    fun saveHistoryDetailCard(context: Context) {
+        val current = _uiState.value as? CatAssessUiState.HistoryDetail ?: return
+        val bitmap = current.photoBitmap ?: run {
+            showToast("照片缺失，无法保存")
+            return
+        }
+        saveAssessmentCard(
+            context = context,
+            catBitmap = bitmap,
+            assessment = current.record.assessment,
+            timestampMillis = current.record.timestampMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
+        )
+    }
+
+    private fun saveAssessmentCard(
+        context: Context,
+        catBitmap: Bitmap,
+        assessment: com.example.model.CatAssessment,
+        timestampMillis: Long = System.currentTimeMillis()
+    ) {
+        if (saveCardJob?.isActive == true) return
+        val appContext = context.applicationContext
+        saveCardJob = viewModelScope.launch {
+            try {
+                ShareCardGenerator.saveFallbackImage(
+                    context = appContext,
+                    catBitmap = catBitmap,
+                    assessment = assessment,
+                    timestampMillis = timestampMillis
+                )
+                showToast(appContext.getString(R.string.toast_image_saved_to_gallery))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to save mood card image", e)
+                showToast("保存失败，请重试")
             }
         }
     }
@@ -260,10 +333,100 @@ class CatAssessViewModel(
         }
     }
 
+    fun openHistory(context: Context) {
+        activeJob?.cancel()
+        historyJob?.cancel()
+        val appContext = context.applicationContext
+        _uiState.value = CatAssessUiState.HistoryList(
+            records = cachedHistoryRecords,
+            isLoading = true,
+            viewMode = selectedHistoryViewMode
+        )
+        historyJob = viewModelScope.launch {
+            try {
+                val records = SavedRecordStore.loadRecords(appContext)
+                cachedHistoryRecords = records
+                _uiState.value = CatAssessUiState.HistoryList(
+                    records = records,
+                    isLoading = false,
+                    viewMode = selectedHistoryViewMode
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to load history records", e)
+                _uiState.value = CatAssessUiState.HistoryList(
+                    records = emptyList(),
+                    isLoading = false,
+                    viewMode = selectedHistoryViewMode
+                )
+            }
+        }
+    }
+
+    fun setHistoryViewMode(mode: HistoryViewMode) {
+        selectedHistoryViewMode = mode
+        val current = _uiState.value as? CatAssessUiState.HistoryList ?: return
+        if (current.viewMode != mode) {
+            _uiState.value = current.copy(viewMode = mode)
+        }
+    }
+
+    fun openHistoryDetail(record: SavedCatRecord) {
+        historyJob?.cancel()
+        historyJob = viewModelScope.launch {
+            val photoBitmap = SavedRecordStore.loadPhotoBitmap(record)
+            _uiState.value = CatAssessUiState.HistoryDetail(
+                record = record,
+                photoBitmap = photoBitmap
+            )
+        }
+    }
+
+    fun backFromHistoryDetail() {
+        historyJob?.cancel()
+        _uiState.value = CatAssessUiState.HistoryList(
+            records = cachedHistoryRecords,
+            isLoading = false,
+            viewMode = selectedHistoryViewMode
+        )
+    }
+
+    fun deleteHistoryRecord(context: Context, record: SavedCatRecord) {
+        historyJob?.cancel()
+        val appContext = context.applicationContext
+        historyJob = viewModelScope.launch {
+            try {
+                val remaining = SavedRecordStore.deleteRecord(appContext, record.id)
+                cachedHistoryRecords = remaining
+                _uiState.value = CatAssessUiState.HistoryList(
+                    records = remaining,
+                    isLoading = false,
+                    viewMode = selectedHistoryViewMode
+                )
+                showToast(appContext.getString(R.string.toast_record_deleted))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to delete history record", e)
+                showToast("删除失败，请重试")
+            }
+        }
+    }
+
+    fun cancelAnalysis() {
+        if (_uiState.value !is CatAssessUiState.Analyzing) return
+        activeJob?.cancel()
+        activeJob = null
+        lastCapturedBitmap = null
+        _uiState.value = CatAssessUiState.Previewing
+    }
+
     fun resetToPreview() {
         activeJob?.cancel()
-        saveJob?.cancel()
         shareJob?.cancel()
+        saveCardJob?.cancel()
+        historyJob?.cancel()
         activeJob = null
         lastCapturedBitmap = null
         _uiState.value = CatAssessUiState.Previewing

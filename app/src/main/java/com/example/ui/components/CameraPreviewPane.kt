@@ -16,6 +16,10 @@ import androidx.camera.core.Preview
 import androidx.camera.core.ZoomState
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -23,18 +27,25 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Observer
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.util.ImageProcessor
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
@@ -114,6 +125,8 @@ fun CameraPreviewPane(
     val currentIsFront by rememberUpdatedState(isFrontCamera)
 
     var activeCamera by remember { mutableStateOf<Camera?>(null) }
+    var focusPoint by remember { mutableStateOf<Offset?>(null) }
+    var focusTriggerId by remember { mutableIntStateOf(0) }
 
     val previewView = remember {
         PreviewView(context).apply {
@@ -170,7 +183,7 @@ fun CameraPreviewPane(
                             continuation.resume(future.get())
                         } catch (e: Exception) {
                             Log.e(TAG, "Failed to retrieve ProcessCameraProvider", e)
-                            currentOnCameraError("无法初始化相机预览，请尝试从相册选择照片。")
+                            currentOnCameraError("无法初始化相机，请从相册选照片。")
                         }
                     },
                     ContextCompat.getMainExecutor(context)
@@ -245,6 +258,8 @@ fun CameraPreviewPane(
                                 .setAutoCancelDuration(3, TimeUnit.SECONDS)
                                 .build()
                             camera.cameraControl.startFocusAndMetering(action)
+                            focusPoint = Offset(event.x, event.y)
+                            focusTriggerId += 1
                             view.performClick()
                         }
                         isPinching = false
@@ -279,7 +294,7 @@ fun CameraPreviewPane(
 
                         override fun onError(exception: ImageCaptureException) {
                             Log.e(TAG, "Image capture failed", exception)
-                            currentOnCameraError("拍照失败，请保持手机稳定后再试。")
+                            currentOnCameraError("拍照失败，请重试。")
                         }
                     }
                 )
@@ -290,7 +305,7 @@ fun CameraPreviewPane(
             controller.isReady = false
             controller.setZoomRatioAction = null
             activeCamera = null
-            currentOnCameraError("当前设备相机不可用，可通过左下角相册选择猫咪照片。")
+            currentOnCameraError("相机暂不可用，可从左下角相册选照片。")
         }
     }
 
@@ -306,8 +321,63 @@ fun CameraPreviewPane(
         }
     }
 
-    AndroidView(
-        factory = { previewView },
-        modifier = modifier.fillMaxSize()
+    Box(modifier = modifier.fillMaxSize()) {
+        AndroidView(
+            factory = { previewView },
+            modifier = Modifier.fillMaxSize()
+        )
+        FocusRingOverlay(
+            focusPoint = focusPoint,
+            triggerId = focusTriggerId
+        )
+    }
+}
+
+@Composable
+fun FocusRingOverlay(
+    focusPoint: Offset?,
+    triggerId: Int,
+    modifier: Modifier = Modifier
+) {
+    var isVisible by remember { mutableStateOf(false) }
+
+    LaunchedEffect(triggerId) {
+        if (triggerId > 0 && focusPoint != null) {
+            isVisible = true
+            delay(750L)
+            isVisible = false
+        }
+    }
+
+    val alpha by animateFloatAsState(
+        targetValue = if (isVisible && focusPoint != null) 0.92f else 0f,
+        animationSpec = tween(durationMillis = if (isVisible) 120 else 240),
+        label = "focus_ring_alpha"
     )
+    val scale by animateFloatAsState(
+        targetValue = if (isVisible && focusPoint != null) 1f else 1.25f,
+        animationSpec = tween(durationMillis = 180),
+        label = "focus_ring_scale"
+    )
+
+    if (focusPoint != null && alpha > 0.01f) {
+        Canvas(
+            modifier = modifier
+                .fillMaxSize()
+                .testTag("focus_ring_overlay")
+        ) {
+            val radius = 26.dp.toPx() * scale
+            drawCircle(
+                color = Color.White.copy(alpha = alpha),
+                radius = radius,
+                center = focusPoint,
+                style = Stroke(width = 2.dp.toPx())
+            )
+            drawCircle(
+                color = Color.White.copy(alpha = alpha * 0.45f),
+                radius = 4.dp.toPx(),
+                center = focusPoint
+            )
+        }
+    }
 }

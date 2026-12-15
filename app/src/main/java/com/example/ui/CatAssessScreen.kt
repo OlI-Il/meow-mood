@@ -36,8 +36,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -46,6 +51,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -60,6 +66,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.size
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -77,9 +84,15 @@ import com.example.ui.components.AuraErrorRecoveryCard
 import com.example.ui.components.AuraTopBar
 import com.example.ui.components.CameraPreviewPane
 import com.example.ui.components.CapturedHeroPortrait
+import com.example.ui.components.DeleteRecordConfirmDialog
+import com.example.ui.components.FullPhotoPreviewDialog
+import com.example.ui.components.HistoryListPane
+import com.example.ui.components.HistoryPageHeader
+import com.example.ui.components.MissingHistoryPhotoCard
 import com.example.ui.components.SoftViewfinderFrame
 import com.example.ui.components.ViewfinderHintBar
 import com.example.ui.components.rememberCameraCaptureController
+import com.example.util.CalendarYearMonth
 import com.example.viewmodel.CatAssessViewModel
 
 @Composable
@@ -106,6 +119,17 @@ fun CatAssessScreen(
     }
     var hasRequestedPermissionOnce by rememberSaveable { mutableStateOf(false) }
     var cameraErrorMessage by rememberSaveable { mutableStateOf<String?>(null) }
+    var displayedCalendarMonth by remember { mutableStateOf(CalendarYearMonth.current()) }
+    var selectedCalendarDay by remember { mutableStateOf<Int?>(null) }
+    var savedPolaroidRecordId by rememberSaveable { mutableStateOf<String?>(null) }
+    var savedPolaroidIndex by rememberSaveable { mutableIntStateOf(-1) }
+    var showHistoryDeleteDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(uiState) {
+        if (uiState !is CatAssessUiState.HistoryDetail) {
+            showHistoryDeleteDialog = false
+        }
+    }
 
     val cameraController = rememberCameraCaptureController()
 
@@ -155,17 +179,35 @@ fun CatAssessScreen(
         )
     }
 
-    if (uiState is CatAssessUiState.Result || uiState is CatAssessUiState.Error) {
-        BackHandler {
-            viewModel.resetToPreview()
+    when (uiState) {
+        is CatAssessUiState.Analyzing -> {
+            BackHandler {
+                viewModel.cancelAnalysis()
+            }
         }
+        is CatAssessUiState.Result,
+        is CatAssessUiState.Error,
+        is CatAssessUiState.HistoryList -> {
+            BackHandler {
+                viewModel.resetToPreview()
+            }
+        }
+        is CatAssessUiState.HistoryDetail -> {
+            BackHandler {
+                viewModel.backFromHistoryDetail()
+            }
+        }
+        is CatAssessUiState.Previewing -> Unit
     }
 
     val activeMoodTone: MoodTone? = when (val state = uiState) {
         is CatAssessUiState.Result -> state.assessment.moodTone
+        is CatAssessUiState.HistoryDetail -> state.record.assessment.moodTone
         is CatAssessUiState.Error -> MoodTone.CONCERN
         else -> null
     }
+
+    val isHistoryList = uiState is CatAssessUiState.HistoryList
 
     Box(modifier = modifier.fillMaxSize()) {
         AuraBackdrop(
@@ -182,7 +224,10 @@ fun CatAssessScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
-                    .padding(horizontal = 20.dp, vertical = 12.dp)
+                    .padding(
+                        horizontal = if (isHistoryList) 0.dp else 20.dp,
+                        vertical = 12.dp
+                    )
             ) {
                 val isWideScreen = maxWidth >= 600.dp
 
@@ -190,7 +235,51 @@ fun CatAssessScreen(
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    AuraTopBar()
+                    when (uiState) {
+                        is CatAssessUiState.HistoryList -> {
+                            HistoryPageHeader(
+                                title = stringResource(R.string.history_title),
+                                onBackClick = { viewModel.resetToPreview() },
+                                backButtonTestTag = "history_back_button",
+                                modifier = Modifier.padding(horizontal = 20.dp)
+                            )
+                        }
+                        is CatAssessUiState.HistoryDetail -> {
+                            val aura = com.example.ui.theme.FelineAuraTheme.colors
+                            HistoryPageHeader(
+                                title = stringResource(R.string.history_detail_title),
+                                onBackClick = { viewModel.backFromHistoryDetail() },
+                                backButtonTestTag = "history_detail_back_button",
+                                trailingAction = {
+                                    IconButton(
+                                        onClick = { showHistoryDeleteDialog = true },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("history_delete_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.DeleteOutline,
+                                            contentDescription = stringResource(R.string.action_delete),
+                                            tint = aura.concernContent,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
+                            )
+                        }
+                        else -> {
+                            AuraTopBar(
+                                showHistoryAction = uiState !is CatAssessUiState.Analyzing,
+                                onHistoryClick = {
+                                    displayedCalendarMonth = CalendarYearMonth.current()
+                                    selectedCalendarDay = null
+                                    savedPolaroidRecordId = null
+                                    savedPolaroidIndex = -1
+                                    viewModel.openHistory(context)
+                                }
+                            )
+                        }
+                    }
 
                     AnimatedContent(
                         targetState = uiState,
@@ -219,6 +308,11 @@ fun CatAssessScreen(
                                     cameraErrorMessage != null -> cameraErrorMessage!!
                                     permanentlyDenied -> stringResource(R.string.viewfinder_settings_prompt)
                                     else -> stringResource(R.string.viewfinder_permission_prompt)
+                                }
+                                val placeholderActionLabel = when {
+                                    cameraErrorMessage != null -> stringResource(R.string.action_retry)
+                                    permanentlyDenied -> stringResource(R.string.action_open_settings)
+                                    else -> stringResource(R.string.action_grant_camera)
                                 }
 
                                 val onCameraActionClick = {
@@ -261,13 +355,17 @@ fun CatAssessScreen(
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             verticalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
-                                            ViewfinderHintBar()
+                                            if (isCameraActive) {
+                                                ViewfinderHintBar()
+                                            }
 
                                             SoftViewfinderFrame(
                                                 isCameraActive = isCameraActive,
                                                 isFlashEnabled = isFlashEnabled,
                                                 isFrontCamera = isFrontCamera,
                                                 placeholderMessage = placeholderMessage,
+                                                placeholderActionLabel = placeholderActionLabel,
+                                                onPlaceholderActionClick = onCameraActionClick,
                                                 onToggleFlash = { viewModel.toggleFlash() },
                                                 canZoom = cameraController.canZoom,
                                                 zoomRatio = cameraController.zoomRatio,
@@ -281,7 +379,7 @@ fun CatAssessScreen(
                                                         controller = cameraController,
                                                         isFlashEnabled = isFlashEnabled,
                                                         isFrontCamera = isFrontCamera,
-                                                        onPhotoCaptured = { bitmap -> viewModel.analyzeBitmap(bitmap) },
+                                                        onPhotoCaptured = { bitmap -> viewModel.analyzeBitmap(bitmap, context) },
                                                         onCameraError = { msg -> cameraErrorMessage = msg }
                                                     )
                                                 },
@@ -312,13 +410,17 @@ fun CatAssessScreen(
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
-                                        ViewfinderHintBar()
+                                        if (isCameraActive) {
+                                            ViewfinderHintBar()
+                                        }
 
                                         SoftViewfinderFrame(
                                             isCameraActive = isCameraActive,
                                             isFlashEnabled = isFlashEnabled,
                                             isFrontCamera = isFrontCamera,
                                             placeholderMessage = placeholderMessage,
+                                            placeholderActionLabel = placeholderActionLabel,
+                                            onPlaceholderActionClick = onCameraActionClick,
                                             onToggleFlash = { viewModel.toggleFlash() },
                                             canZoom = cameraController.canZoom,
                                             zoomRatio = cameraController.zoomRatio,
@@ -332,7 +434,7 @@ fun CatAssessScreen(
                                                     controller = cameraController,
                                                     isFlashEnabled = isFlashEnabled,
                                                     isFrontCamera = isFrontCamera,
-                                                    onPhotoCaptured = { bitmap -> viewModel.analyzeBitmap(bitmap) },
+                                                    onPhotoCaptured = { bitmap -> viewModel.analyzeBitmap(bitmap, context) },
                                                     onCameraError = { msg -> cameraErrorMessage = msg }
                                                 )
                                             },
@@ -374,7 +476,9 @@ fun CatAssessScreen(
                                             modifier = Modifier.weight(1f),
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            AuraAnalyzingCard()
+                                            AuraAnalyzingCard(
+                                                onCancelClick = { viewModel.cancelAnalysis() }
+                                            )
                                         }
                                     }
                                 } else {
@@ -388,11 +492,13 @@ fun CatAssessScreen(
                                             bitmap = state.capturedBitmap,
                                             isScanning = true,
                                             modifier = Modifier
-                                                .widthIn(max = 360.dp)
-                                                .fillMaxWidth(0.76f)
+                                                .widthIn(max = 520.dp)
+                                                .fillMaxWidth()
                                                 .weight(1f)
+                                                .testTag("analyzing_hero_photo")
                                         )
                                         AuraAnalyzingCard(
+                                            onCancelClick = { viewModel.cancelAnalysis() },
                                             modifier = Modifier.widthIn(max = 520.dp)
                                         )
                                     }
@@ -400,6 +506,16 @@ fun CatAssessScreen(
                             }
 
                             is CatAssessUiState.Result -> {
+                                var showFullPhoto by remember(state.capturedBitmap) { mutableStateOf(false) }
+                                val hasValidCatResult = state.assessment.isCatDetected
+                                val moodBadge = remember(state.assessment, hasValidCatResult) {
+                                    if (hasValidCatResult) {
+                                        state.assessment.catMonologue.trim().takeIf { it.isNotBlank() }
+                                    } else {
+                                        null
+                                    }
+                                }
+
                                 if (isWideScreen) {
                                     Row(
                                         modifier = Modifier.fillMaxSize(),
@@ -415,9 +531,12 @@ fun CatAssessScreen(
                                             CapturedHeroPortrait(
                                                 bitmap = state.capturedBitmap,
                                                 isScanning = false,
+                                                moodTone = if (hasValidCatResult) state.assessment.moodTone else null,
+                                                moodBadgeText = moodBadge,
+                                                onClick = { showFullPhoto = true },
                                                 modifier = Modifier
-                                                    .widthIn(max = 360.dp)
-                                                    .fillMaxWidth(0.85f)
+                                                    .widthIn(max = 420.dp)
+                                                    .fillMaxWidth(0.92f)
                                                     .aspectRatio(1f)
                                             )
                                         }
@@ -425,14 +544,14 @@ fun CatAssessScreen(
                                             modifier = Modifier
                                                 .weight(1.15f)
                                                 .fillMaxHeight()
-                                                .verticalScroll(rememberScrollState()),
-                                            verticalArrangement = Arrangement.Center
+                                                .verticalScroll(rememberScrollState())
+                                                .padding(vertical = 8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(14.dp)
                                         ) {
                                             AssessmentResultSheet(
                                                 assessment = state.assessment,
-                                                isSaved = state.isSaved,
                                                 onRetakeClick = { viewModel.resetToPreview() },
-                                                onSaveClick = { viewModel.saveCurrentRecord(context) },
+                                                onSaveImageClick = { viewModel.saveCurrentResultCard(context) },
                                                 onShareClick = {
                                                     viewModel.shareCurrentResult(context) { chooserIntent ->
                                                         context.startActivity(chooserIntent)
@@ -442,27 +561,34 @@ fun CatAssessScreen(
                                         }
                                     }
                                 } else {
+                                    val portraitScrollState = rememberScrollState()
+                                    val photoAspect = remember(state.capturedBitmap) {
+                                        val h = state.capturedBitmap.height.coerceAtLeast(1)
+                                        (state.capturedBitmap.width.toFloat() / h).coerceIn(0.75f, 1.5f)
+                                    }
                                     Column(
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .verticalScroll(rememberScrollState()),
+                                            .verticalScroll(portraitScrollState),
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.spacedBy(18.dp)
                                     ) {
                                         CapturedHeroPortrait(
                                             bitmap = state.capturedBitmap,
                                             isScanning = false,
+                                            moodTone = if (hasValidCatResult) state.assessment.moodTone else null,
+                                            moodBadgeText = moodBadge,
+                                            onClick = { showFullPhoto = true },
                                             modifier = Modifier
-                                                .widthIn(max = 220.dp)
-                                                .fillMaxWidth(0.56f)
-                                                .aspectRatio(1f)
+                                                .widthIn(max = 540.dp)
+                                                .fillMaxWidth()
+                                                .aspectRatio(photoAspect)
                                         )
 
                                         AssessmentResultSheet(
                                             assessment = state.assessment,
-                                            isSaved = state.isSaved,
                                             onRetakeClick = { viewModel.resetToPreview() },
-                                            onSaveClick = { viewModel.saveCurrentRecord(context) },
+                                            onSaveImageClick = { viewModel.saveCurrentResultCard(context) },
                                             onShareClick = {
                                                 viewModel.shareCurrentResult(context) { chooserIntent ->
                                                     context.startActivity(chooserIntent)
@@ -473,6 +599,13 @@ fun CatAssessScreen(
 
                                         Spacer(modifier = Modifier.height(8.dp))
                                     }
+                                }
+
+                                if (showFullPhoto) {
+                                    FullPhotoPreviewDialog(
+                                        bitmap = state.capturedBitmap,
+                                        onDismiss = { showFullPhoto = false }
+                                    )
                                 }
                             }
 
@@ -499,9 +632,171 @@ fun CatAssessScreen(
                                     AuraErrorRecoveryCard(
                                         message = state.message,
                                         canRetry = bitmap != null,
-                                        onRetry = { viewModel.retryLast() },
+                                        onRetry = { viewModel.retryLast(context) },
                                         onBackToCamera = { viewModel.resetToPreview() },
                                         modifier = Modifier.widthIn(max = 500.dp)
+                                    )
+                                }
+                            }
+
+                            is CatAssessUiState.HistoryList -> {
+                                HistoryListPane(
+                                    records = state.records,
+                                    isLoading = state.isLoading,
+                                    viewMode = state.viewMode,
+                                    onViewModeChange = { mode -> viewModel.setHistoryViewMode(mode) },
+                                    displayedCalendarMonth = displayedCalendarMonth,
+                                    selectedCalendarDay = selectedCalendarDay,
+                                    onCalendarMonthChange = { month -> displayedCalendarMonth = month },
+                                    onCalendarDaySelect = { day -> selectedCalendarDay = day },
+                                    focusRecordId = savedPolaroidRecordId,
+                                    focusFallbackIndex = savedPolaroidIndex,
+                                    onPolaroidFocusChange = { recordId, index ->
+                                        savedPolaroidRecordId = recordId
+                                        savedPolaroidIndex = index
+                                    },
+                                    onRecordClick = { record ->
+                                        val recordIdx = state.records
+                                            .indexOfFirst { it.id == record.id }
+                                        if (recordIdx >= 0) {
+                                            savedPolaroidRecordId = record.id
+                                            savedPolaroidIndex = recordIdx
+                                        }
+                                        viewModel.openHistoryDetail(record)
+                                    }
+                                )
+                            }
+
+                            is CatAssessUiState.HistoryDetail -> {
+                                var showFullPhoto by remember(state.record.id) { mutableStateOf(false) }
+                                val moodBadge = remember(state.record.assessment) {
+                                    state.record.assessment.catMonologue.trim().takeIf { it.isNotBlank() }
+                                }
+
+                                if (isWideScreen) {
+                                    Row(
+                                        modifier = Modifier.fillMaxSize(),
+                                        horizontalArrangement = Arrangement.spacedBy(24.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(0.85f)
+                                                .fillMaxHeight(),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            val photo = state.photoBitmap
+                                            if (photo != null) {
+                                                CapturedHeroPortrait(
+                                                    bitmap = photo,
+                                                    isScanning = false,
+                                                    moodTone = state.record.assessment.moodTone,
+                                                    moodBadgeText = moodBadge,
+                                                    onClick = { showFullPhoto = true },
+                                                    modifier = Modifier
+                                                        .widthIn(max = 420.dp)
+                                                        .fillMaxWidth(0.92f)
+                                                        .aspectRatio(1f)
+                                                )
+                                            } else {
+                                                MissingHistoryPhotoCard(
+                                                    modifier = Modifier
+                                                        .widthIn(max = 420.dp)
+                                                        .fillMaxWidth(0.92f)
+                                                        .aspectRatio(1f)
+                                                )
+                                            }
+                                        }
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1.15f)
+                                                .fillMaxHeight()
+                                                .verticalScroll(rememberScrollState())
+                                                .padding(vertical = 8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                                        ) {
+                                            AssessmentResultSheet(
+                                                assessment = state.record.assessment,
+                                                onRetakeClick = {},
+                                                onSaveImageClick = { viewModel.saveHistoryDetailCard(context) },
+                                                onShareClick = {
+                                                    viewModel.shareHistoryDetail(context) { chooserIntent ->
+                                                        context.startActivity(chooserIntent)
+                                                    }
+                                                },
+                                                isHistoryDetail = true,
+                                                canShare = state.photoBitmap != null
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    val portraitScrollState = rememberScrollState()
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .verticalScroll(portraitScrollState),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(18.dp)
+                                    ) {
+                                        val photo = state.photoBitmap
+                                        if (photo != null) {
+                                            val photoAspect = remember(photo) {
+                                                val h = photo.height.coerceAtLeast(1)
+                                                (photo.width.toFloat() / h).coerceIn(0.75f, 1.5f)
+                                            }
+                                            CapturedHeroPortrait(
+                                                bitmap = photo,
+                                                isScanning = false,
+                                                moodTone = state.record.assessment.moodTone,
+                                                moodBadgeText = moodBadge,
+                                                onClick = { showFullPhoto = true },
+                                                modifier = Modifier
+                                                    .widthIn(max = 540.dp)
+                                                    .fillMaxWidth()
+                                                    .aspectRatio(photoAspect)
+                                            )
+                                        } else {
+                                            MissingHistoryPhotoCard(
+                                                modifier = Modifier
+                                                    .widthIn(max = 540.dp)
+                                                    .fillMaxWidth()
+                                                    .aspectRatio(4f / 3f)
+                                            )
+                                        }
+
+                                        AssessmentResultSheet(
+                                            assessment = state.record.assessment,
+                                            onRetakeClick = {},
+                                            onSaveImageClick = { viewModel.saveHistoryDetailCard(context) },
+                                            onShareClick = {
+                                                viewModel.shareHistoryDetail(context) { chooserIntent ->
+                                                    context.startActivity(chooserIntent)
+                                                }
+                                            },
+                                            isHistoryDetail = true,
+                                            canShare = state.photoBitmap != null,
+                                            modifier = Modifier.widthIn(max = 540.dp)
+                                        )
+
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                    }
+                                }
+
+                                val previewPhoto = state.photoBitmap
+                                if (showFullPhoto && previewPhoto != null) {
+                                    FullPhotoPreviewDialog(
+                                        bitmap = previewPhoto,
+                                        onDismiss = { showFullPhoto = false }
+                                    )
+                                }
+
+                                if (showHistoryDeleteDialog) {
+                                    DeleteRecordConfirmDialog(
+                                        onConfirm = {
+                                            showHistoryDeleteDialog = false
+                                            viewModel.deleteHistoryRecord(context, state.record)
+                                        },
+                                        onDismiss = { showHistoryDeleteDialog = false }
                                     )
                                 }
                             }

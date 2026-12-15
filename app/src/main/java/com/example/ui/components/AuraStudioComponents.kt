@@ -11,10 +11,14 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -29,8 +33,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -38,9 +44,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.Cameraswitch
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.FlashOff
 import androidx.compose.material.icons.outlined.FlashOn
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Remove
@@ -52,7 +61,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,7 +79,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -76,8 +90,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.model.MoodTone
 import com.example.ui.theme.FelineAuraTheme
@@ -117,6 +134,13 @@ fun AuraBackdrop(
         label = "aura_right_glow"
     )
 
+    val targetGlowAlpha = if (moodTone != null || isBreathing) 1f else 0.45f
+    val glowAlpha by animateFloatAsState(
+        targetValue = targetGlowAlpha,
+        animationSpec = tween(durationMillis = 450),
+        label = "aura_glow_alpha"
+    )
+
     val breathingScale = if (isBreathing) {
         val transition = rememberInfiniteTransition(label = "aura_breath")
         val value by transition.animateFloat(
@@ -140,36 +164,40 @@ fun AuraBackdrop(
             .fillMaxSize()
             .background(baseBackground)
             .drawBehind {
-                val leftCenter = Offset(size.width * 0.22f, size.height * 0.16f)
-                val rightCenter = Offset(size.width * 0.80f, size.height * 0.20f)
-                val radiusLeft = size.maxDimension * 0.56f * breathingScale
-                val radiusRight = size.maxDimension * 0.52f * breathingScale
+                if (glowAlpha > 0.01f) {
+                    val leftCenter = Offset(size.width * 0.22f, size.height * 0.16f)
+                    val rightCenter = Offset(size.width * 0.80f, size.height * 0.20f)
+                    val radiusLeft = size.maxDimension * 0.56f * breathingScale
+                    val radiusRight = size.maxDimension * 0.52f * breathingScale
 
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(leftGlow.copy(alpha = 0.88f), Color.Transparent),
-                        center = leftCenter,
-                        radius = radiusLeft
-                    ),
-                    radius = radiusLeft,
-                    center = leftCenter
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(rightGlow.copy(alpha = 0.82f), Color.Transparent),
-                        center = rightCenter,
-                        radius = radiusRight
-                    ),
-                    radius = radiusRight,
-                    center = rightCenter
-                )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(leftGlow.copy(alpha = 0.88f * glowAlpha), Color.Transparent),
+                            center = leftCenter,
+                            radius = radiusLeft
+                        ),
+                        radius = radiusLeft,
+                        center = leftCenter
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(rightGlow.copy(alpha = 0.82f * glowAlpha), Color.Transparent),
+                            center = rightCenter,
+                            radius = radiusRight
+                        ),
+                        radius = radiusRight,
+                        center = rightCenter
+                    )
+                }
             }
     )
 }
 
 @Composable
 fun AuraTopBar(
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showHistoryAction: Boolean = false,
+    onHistoryClick: () -> Unit = {}
 ) {
     val aura = FelineAuraTheme.colors
     Row(
@@ -177,40 +205,66 @@ fun AuraTopBar(
             .fillMaxWidth()
             .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Surface(
-            modifier = Modifier
-                .size(40.dp)
-                .shadow(
-                    elevation = 6.dp,
-                    shape = RoundedCornerShape(13.dp),
-                    ambientColor = aura.cardShadow.copy(alpha = 0.18f),
-                    spotColor = aura.cardShadow.copy(alpha = 0.18f)
-                ),
-            shape = RoundedCornerShape(13.dp),
-            color = MaterialTheme.colorScheme.surface
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Image(
-                painter = painterResource(id = R.drawable.ic_launcher_art),
-                contentDescription = stringResource(R.string.cd_brand_logo),
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
+            Surface(
+                modifier = Modifier
+                    .size(40.dp)
+                    .shadow(
+                        elevation = 3.dp,
+                        shape = RoundedCornerShape(13.dp),
+                        ambientColor = aura.cardShadow.copy(alpha = 0.14f),
+                        spotColor = aura.cardShadow.copy(alpha = 0.14f)
+                    ),
+                shape = RoundedCornerShape(13.dp),
+                color = MaterialTheme.colorScheme.surface
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.ic_launcher_art),
+                    contentDescription = stringResource(R.string.cd_brand_logo),
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            Text(
+                text = stringResource(R.string.brand_title),
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.3).sp
+                ),
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.testTag("brand_title_text")
             )
         }
 
-        Text(
-            text = stringResource(R.string.brand_title),
-            style = MaterialTheme.typography.titleLarge.copy(
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.3).sp
-            ),
-            color = MaterialTheme.colorScheme.onBackground,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.testTag("brand_title_text")
-        )
+        if (showHistoryAction) {
+            Surface(
+                onClick = onHistoryClick,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                shadowElevation = 2.dp,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("history_entry_button")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Outlined.History,
+                        contentDescription = stringResource(R.string.cd_history),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -218,32 +272,20 @@ fun AuraTopBar(
 fun ViewfinderHintBar(
     modifier: Modifier = Modifier
 ) {
-    val aura = FelineAuraTheme.colors
     Surface(
         modifier = modifier.testTag("viewfinder_hint_bar"),
         shape = RoundedCornerShape(50),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-        shadowElevation = 2.dp
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+        shadowElevation = 1.dp
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(6.dp)
-                    .clip(CircleShape)
-                    .background(aura.calmContent.copy(alpha = 0.78f))
-            )
-            Text(
-                text = stringResource(R.string.viewfinder_hint),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        Text(
+            text = stringResource(R.string.viewfinder_hint),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+        )
     }
 }
 
@@ -256,6 +298,8 @@ fun SoftViewfinderFrame(
     onToggleFlash: () -> Unit,
     cameraContent: @Composable () -> Unit,
     modifier: Modifier = Modifier,
+    placeholderActionLabel: String? = null,
+    onPlaceholderActionClick: (() -> Unit)? = null,
     canZoom: Boolean = false,
     zoomRatio: Float = 1f,
     minZoomRatio: Float = 1f,
@@ -268,10 +312,10 @@ fun SoftViewfinderFrame(
 
     Surface(
         modifier = modifier.shadow(
-            elevation = 16.dp,
+            elevation = 6.dp,
             shape = RoundedCornerShape(32.dp),
-            ambientColor = aura.cardShadow.copy(alpha = 0.22f),
-            spotColor = aura.cardShadow.copy(alpha = 0.22f)
+            ambientColor = aura.cardShadow.copy(alpha = 0.14f),
+            spotColor = aura.cardShadow.copy(alpha = 0.14f)
         ),
         shape = RoundedCornerShape(32.dp),
         color = if (isCameraActive) {
@@ -334,25 +378,20 @@ fun SoftViewfinderFrame(
                     }
                 }
             } else {
-                // Soft viewfinder placeholder using the uploaded cat-with-camera icon
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    aura.calmContainer.copy(alpha = 0.55f),
+                                    aura.calmContainer.copy(alpha = 0.38f),
                                     MaterialTheme.colorScheme.surface,
-                                    aura.apricotContainer.copy(alpha = 0.35f)
+                                    aura.apricotContainer.copy(alpha = 0.24f)
                                 )
                             )
                         ),
                     contentAlignment = Alignment.Center
                 ) {
-                    SoftReticleOverlay(
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
-                    )
-
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -362,14 +401,14 @@ fun SoftViewfinderFrame(
                     ) {
                         Surface(
                             modifier = Modifier
-                                .size(136.dp)
+                                .size(92.dp)
                                 .shadow(
-                                    elevation = 16.dp,
-                                    shape = RoundedCornerShape(34.dp),
-                                    ambientColor = aura.cardShadow.copy(alpha = 0.20f),
-                                    spotColor = aura.cardShadow.copy(alpha = 0.20f)
+                                    elevation = 5.dp,
+                                    shape = RoundedCornerShape(24.dp),
+                                    ambientColor = aura.cardShadow.copy(alpha = 0.14f),
+                                    spotColor = aura.cardShadow.copy(alpha = 0.14f)
                                 ),
-                            shape = RoundedCornerShape(34.dp),
+                            shape = RoundedCornerShape(24.dp),
                             color = MaterialTheme.colorScheme.surface
                         ) {
                             Image(
@@ -386,6 +425,30 @@ fun SoftViewfinderFrame(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
                         )
+
+                        if (!placeholderActionLabel.isNullOrBlank() && onPlaceholderActionClick != null) {
+                            Surface(
+                                onClick = onPlaceholderActionClick,
+                                shape = RoundedCornerShape(50),
+                                color = aura.calmContainer,
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("viewfinder_permission_action_button")
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 22.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = placeholderActionLabel,
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = aura.calmContent
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -442,7 +505,7 @@ fun AuraCameraControlsDock(
             onClick = onPickPhotoClick,
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surface,
-            shadowElevation = 6.dp,
+            shadowElevation = 3.dp,
             modifier = Modifier
                 .size(56.dp)
                 .testTag("gallery_picker_button")
@@ -463,10 +526,10 @@ fun AuraCameraControlsDock(
                 .scale(shutterScale)
                 .size(80.dp)
                 .shadow(
-                    elevation = 12.dp,
+                    elevation = 7.dp,
                     shape = CircleShape,
-                    ambientColor = aura.cardShadow.copy(alpha = 0.25f),
-                    spotColor = aura.cardShadow.copy(alpha = 0.25f)
+                    ambientColor = aura.cardShadow.copy(alpha = 0.18f),
+                    spotColor = aura.cardShadow.copy(alpha = 0.18f)
                 )
                 .clip(CircleShape)
                 .background(MaterialTheme.colorScheme.surface)
@@ -507,7 +570,7 @@ fun AuraCameraControlsDock(
             enabled = canSwitchLens,
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surface,
-            shadowElevation = 6.dp,
+            shadowElevation = 3.dp,
             modifier = Modifier
                 .size(56.dp)
                 .testTag("switch_camera_button")
@@ -532,20 +595,70 @@ fun AuraCameraControlsDock(
 fun CapturedHeroPortrait(
     bitmap: Bitmap,
     isScanning: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    moodTone: MoodTone? = null,
+    moodBadgeText: String? = null,
+    onClick: (() -> Unit)? = null
 ) {
     val aura = FelineAuraTheme.colors
     val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
+    val shape = RoundedCornerShape(28.dp)
+    val showMoodRim = moodTone != null && !isScanning
+
+    val rimColor: Color
+    val dotColor: Color
+    when (moodTone) {
+        MoodTone.CALM -> {
+            rimColor = aura.calmBorder
+            dotColor = aura.calmContent
+        }
+        MoodTone.ALERT -> {
+            rimColor = aura.alertBorder
+            dotColor = aura.alertContent
+        }
+        MoodTone.CONCERN -> {
+            rimColor = aura.concernBorder
+            dotColor = aura.concernContent
+        }
+        MoodTone.UNCERTAIN -> {
+            rimColor = aura.uncertainBorder
+            dotColor = aura.uncertainContent
+        }
+        null -> {
+            rimColor = Color.Transparent
+            dotColor = Color.Transparent
+        }
+    }
+
+    val clickableModifier = if (onClick != null && !isScanning) {
+        Modifier
+            .clickable(
+                role = Role.Image,
+                onClickLabel = stringResource(R.string.cd_view_full_photo),
+                onClick = onClick
+            )
+            .testTag("hero_photo_preview_trigger")
+    } else {
+        Modifier
+    }
 
     Surface(
-        modifier = modifier.shadow(
-            elevation = 18.dp,
-            shape = RoundedCornerShape(34.dp),
-            ambientColor = aura.cardShadow.copy(alpha = 0.22f),
-            spotColor = aura.cardShadow.copy(alpha = 0.22f)
-        ),
-        shape = RoundedCornerShape(34.dp),
-        color = MaterialTheme.colorScheme.surface
+        modifier = modifier
+            .shadow(
+                elevation = 6.dp,
+                shape = shape,
+                ambientColor = aura.cardShadow.copy(alpha = 0.14f),
+                spotColor = aura.cardShadow.copy(alpha = 0.14f)
+            )
+            .clip(shape)
+            .then(clickableModifier),
+        shape = shape,
+        color = MaterialTheme.colorScheme.surface,
+        border = if (showMoodRim) {
+            BorderStroke(1.5.dp, rimColor.copy(alpha = 0.72f))
+        } else {
+            null
+        }
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             Image(
@@ -556,6 +669,162 @@ fun CapturedHeroPortrait(
             )
             if (isScanning) {
                 SoftScanningBeamOverlay()
+            } else if ((!moodBadgeText.isNullOrBlank() && moodTone != null) || onClick != null) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (!moodBadgeText.isNullOrBlank() && moodTone != null) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = Color.Black.copy(alpha = 0.48f),
+                                border = BorderStroke(1.dp, rimColor.copy(alpha = 0.55f)),
+                                modifier = Modifier.testTag("hero_mood_capsule")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(dotColor)
+                                    )
+                                    Text(
+                                        text = moodBadgeText,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (onClick != null) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.34f),
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Outlined.OpenInFull,
+                                    contentDescription = null,
+                                    tint = Color.White.copy(alpha = 0.88f),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun FullPhotoPreviewDialog(
+    bitmap: Bitmap,
+    onDismiss: () -> Unit
+) {
+    val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
+    var scale by remember(bitmap) { mutableFloatStateOf(1f) }
+    var offset by remember(bitmap) { mutableStateOf(Offset.Zero) }
+    var containerSize by remember { mutableStateOf(IntSize.Zero) }
+
+    val transformableState = rememberTransformableState { zoomChange, panChange, _ ->
+        val newScale = (scale * zoomChange).coerceIn(1f, 4f)
+        if (newScale <= 1.01f) {
+            scale = 1f
+            offset = Offset.Zero
+        } else {
+            scale = newScale
+            val maxX = ((containerSize.width * (newScale - 1f)) / 2f).coerceAtLeast(0f)
+            val maxY = ((containerSize.height * (newScale - 1f)) / 2f).coerceAtLeast(0f)
+            offset = Offset(
+                x = (offset.x + panChange.x).coerceIn(-maxX, maxX),
+                y = (offset.y + panChange.y).coerceIn(-maxY, maxY)
+            )
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.96f))
+                .onSizeChanged { containerSize = it }
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {
+                        if (scale > 1.01f) {
+                            scale = 1f
+                            offset = Offset.Zero
+                        } else {
+                            onDismiss()
+                        }
+                    }
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Image(
+                bitmap = imageBitmap,
+                contentDescription = stringResource(R.string.cd_captured_photo),
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = offset.x
+                        translationY = offset.y
+                    }
+                    .transformable(
+                        state = transformableState,
+                        canPan = { scale > 1.01f }
+                    )
+                    .testTag("full_photo_preview_image")
+            )
+
+            Surface(
+                onClick = onDismiss,
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.56f),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .safeDrawingPadding()
+                    .padding(top = 12.dp, end = 16.dp)
+                    .size(48.dp)
+                    .testTag("close_full_photo_button")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = stringResource(R.string.cd_close_photo_preview),
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
             }
         }
     }
@@ -711,9 +980,11 @@ private fun SoftScanningBeamOverlay() {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun AuraAnalyzingCard(modifier: Modifier = Modifier) {
+fun AuraAnalyzingCard(
+    onCancelClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
     val aura = FelineAuraTheme.colors
     val transition = rememberInfiniteTransition(label = "dot_pulse")
     val pulseAlpha by transition.animateFloat(
@@ -726,80 +997,61 @@ fun AuraAnalyzingCard(modifier: Modifier = Modifier) {
         label = "dot_pulse_alpha"
     )
 
-    Surface(
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .shadow(
-                elevation = 16.dp,
-                shape = RoundedCornerShape(32.dp),
-                ambientColor = aura.cardShadow.copy(alpha = 0.16f),
-                spotColor = aura.cardShadow.copy(alpha = 0.16f)
-            ),
-        shape = RoundedCornerShape(32.dp),
-        color = MaterialTheme.colorScheme.surface
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .testTag("analyzing_card"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = aura.calmContainer
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(aura.calmContent.copy(alpha = pulseAlpha))
-                    )
-                    Text(
-                        text = stringResource(R.string.studio_eyebrow),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = aura.calmContent
-                    )
-                }
-            }
-
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(aura.calmContent.copy(alpha = pulseAlpha))
+            )
             Text(
                 text = stringResource(R.string.analyzing_title),
                 style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = MaterialTheme.colorScheme.onBackground,
                 textAlign = TextAlign.Center
             )
+        }
 
-            Text(
-                text = stringResource(R.string.analyzing_subtitle),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
+        Text(
+            text = stringResource(R.string.analyzing_subtitle),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
 
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(top = 4.dp)
+        Spacer(modifier = Modifier.height(2.dp))
+
+        Surface(
+            onClick = onCancelClick,
+            shape = RoundedCornerShape(50),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f),
+            modifier = Modifier
+                .widthIn(min = 132.dp)
+                .height(48.dp)
+                .testTag("cancel_analysis_button")
+        ) {
+            Box(
+                modifier = Modifier.padding(horizontal = 24.dp),
+                contentAlignment = Alignment.Center
             ) {
-                listOf("耳廓角度" to true, "眼神神态" to false, "胡须张力" to true).forEach { (label, useSage) ->
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = if (useSage) aura.calmContainer else aura.apricotContainer
-                    ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (useSage) aura.calmContent else aura.apricotContent,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
-                    }
-                }
+                Text(
+                    text = stringResource(R.string.action_cancel),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }
@@ -819,10 +1071,10 @@ fun AuraErrorRecoveryCard(
         modifier = modifier
             .fillMaxWidth()
             .shadow(
-                elevation = 16.dp,
+                elevation = 6.dp,
                 shape = RoundedCornerShape(32.dp),
-                ambientColor = aura.cardShadow.copy(alpha = 0.16f),
-                spotColor = aura.cardShadow.copy(alpha = 0.16f)
+                ambientColor = aura.cardShadow.copy(alpha = 0.12f),
+                spotColor = aura.cardShadow.copy(alpha = 0.12f)
             ),
         shape = RoundedCornerShape(32.dp),
         color = MaterialTheme.colorScheme.surface

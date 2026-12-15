@@ -89,19 +89,6 @@ object ImageProcessor {
         ensureUnderPayloadLimit(normalized)
     }
 
-    suspend fun drawableToScaledBitmap(
-        context: Context,
-        resId: Int
-    ): Bitmap = withContext(Dispatchers.IO) {
-        val options = BitmapFactory.Options().apply {
-            inScaled = false
-            inPreferredConfig = Bitmap.Config.ARGB_8888
-        }
-        val decoded = BitmapFactory.decodeResource(context.resources, resId, options)
-            ?: throw IllegalArgumentException("无法读取测试照片资源")
-        val scaled = transformAndScaleBitmap(decoded, rotationDegrees = 0f, mirrorHorizontally = false)
-        ensureUnderPayloadLimit(scaled)
-    }
 
     private fun transformAndScaleBitmap(
         source: Bitmap,

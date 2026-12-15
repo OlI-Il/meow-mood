@@ -30,7 +30,9 @@ private val LightColorScheme = lightColorScheme(
     error = LightConcernText,
     onError = PureAuraSurface,
     errorContainer = LightConcernContainer,
-    onErrorContainer = LightConcernText
+    onErrorContainer = LightConcernText,
+    inverseSurface = SoftInkText,
+    inverseOnSurface = MistCanvasBackground
 )
 
 private val DarkColorScheme = darkColorScheme(
@@ -51,7 +53,9 @@ private val DarkColorScheme = darkColorScheme(
     error = DarkConcernText,
     onError = NightMistBackground,
     errorContainer = DarkConcernContainer,
-    onErrorContainer = DarkConcernText
+    onErrorContainer = DarkConcernText,
+    inverseSurface = WarmCloudInk,
+    inverseOnSurface = NightMistBackground
 )
 
 private val FelineShapes = Shapes(

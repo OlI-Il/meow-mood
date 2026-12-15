@@ -1,6 +1,7 @@
 package com.example.model
 
 import android.graphics.Bitmap
+import com.example.util.SavedCatRecord
 
 enum class MoodTone {
     CALM,
@@ -18,7 +19,8 @@ enum class DiscomfortLevel {
 
 data class MoodCandidate(
     val label: String,
-    val confidencePercent: Int
+    val confidencePercent: Int,
+    val isPlayfulTwist: Boolean = false
 )
 
 data class CatAssessment(
@@ -32,8 +34,14 @@ data class CatAssessment(
     val visualCues: List<String>,
     val careTip: String,
     val pettingScore: Int,
-    val pettingTag: String
+    val pettingTag: String,
+    val catMonologue: String = ""
 )
+
+enum class HistoryViewMode {
+    POLAROID,
+    CALENDAR
+}
 
 sealed interface CatAssessUiState {
     data object Previewing : CatAssessUiState
@@ -44,4 +52,13 @@ sealed interface CatAssessUiState {
         val isSaved: Boolean = false
     ) : CatAssessUiState
     data class Error(val capturedBitmap: Bitmap?, val message: String) : CatAssessUiState
+    data class HistoryList(
+        val records: List<SavedCatRecord>,
+        val isLoading: Boolean = false,
+        val viewMode: HistoryViewMode = HistoryViewMode.POLAROID
+    ) : CatAssessUiState
+    data class HistoryDetail(
+        val record: SavedCatRecord,
+        val photoBitmap: Bitmap?
+    ) : CatAssessUiState
 }
