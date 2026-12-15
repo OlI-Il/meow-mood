@@ -1,8 +1,6 @@
 package com.example.ui.components
 
-import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,7 +25,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.Pets
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -35,15 +32,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -59,7 +52,6 @@ import com.example.util.CalendarYearMonth
 import com.example.util.HistoryCalendarHelper
 import com.example.util.MoodEmojiMapper
 import com.example.util.SavedCatRecord
-import com.example.util.SavedRecordStore
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -514,15 +506,8 @@ private fun CalendarDayRecordRow(
     val imagePath = remember(record.thumbnailPath, record.photoPath) {
         record.thumbnailPath.ifBlank { record.photoPath }
     }
-    val thumbnailBitmap by produceState<Bitmap?>(
-        initialValue = null,
-        key1 = imagePath,
-        key2 = targetThumbPx
-    ) {
-        value = SavedRecordStore.loadThumbnailBitmap(
-            path = imagePath,
-            targetSizePx = targetThumbPx
-        )
+    val fallbackPath = remember(record.photoPath, imagePath) {
+        record.photoPath.takeIf { it.isNotBlank() && it != imagePath }
     }
 
     Surface(
@@ -546,23 +531,13 @@ private fun CalendarDayRecordRow(
                     .background(MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center
             ) {
-                val bmp = thumbnailBitmap
-                if (bmp != null) {
-                    val imageBitmap = remember(bmp) { bmp.asImageBitmap() }
-                    Image(
-                        bitmap = imageBitmap,
-                        contentDescription = moodName,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Outlined.Pets,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
+                HistoryThumbnailImage(
+                    primaryPath = imagePath,
+                    fallbackPath = fallbackPath,
+                    targetSizePx = targetThumbPx,
+                    contentDescription = moodName,
+                    placeholderIconSize = 22.dp
+                )
             }
 
             Column(

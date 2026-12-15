@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import android.graphics.Bitmap
 import android.os.Build
 import android.os.SystemClock
 import android.view.HapticFeedbackConstants
@@ -12,7 +11,6 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -38,9 +36,6 @@ import androidx.compose.foundation.pager.PageSize
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Pets
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -50,7 +45,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -60,11 +54,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -79,7 +71,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import com.example.ui.theme.FelineAuraTheme
 import com.example.util.SavedCatRecord
-import com.example.util.SavedRecordStore
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -597,40 +588,13 @@ private fun PolaroidRecordCard(
                 val fallbackPath = remember(record.thumbnailPath, preferredPath) {
                     record.thumbnailPath.takeIf { it.isNotBlank() && it != preferredPath }
                 }
-                val thumbnailBitmap by produceState<Bitmap?>(
-                    initialValue = null,
-                    key1 = preferredPath,
-                    key2 = fallbackPath,
-                    key3 = targetSizePx
-                ) {
-                    value = SavedRecordStore.loadThumbnailBitmap(
-                        path = preferredPath,
-                        targetSizePx = targetSizePx
-                    ) ?: fallbackPath?.let {
-                        SavedRecordStore.loadThumbnailBitmap(
-                            path = it,
-                            targetSizePx = targetSizePx
-                        )
-                    }
-                }
-
-                val bmp = thumbnailBitmap
-                if (bmp != null) {
-                    val imageBitmap = remember(bmp) { bmp.asImageBitmap() }
-                    Image(
-                        bitmap = imageBitmap,
-                        contentDescription = moodName,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Outlined.Pets,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                        modifier = Modifier.size(32.dp)
-                    )
-                }
+                HistoryThumbnailImage(
+                    primaryPath = preferredPath,
+                    fallbackPath = fallbackPath,
+                    targetSizePx = targetSizePx,
+                    contentDescription = moodName,
+                    placeholderIconSize = 32.dp
+                )
             }
 
             val monologue = record.assessment.catMonologue.trim()

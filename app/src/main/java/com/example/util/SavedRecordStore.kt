@@ -3,6 +3,7 @@ package com.example.util
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.util.LruCache
 import com.example.model.CatAssessment
 import com.example.model.DiscomfortLevel
 import com.example.model.MoodCandidate
@@ -33,6 +34,15 @@ object SavedRecordStore {
     private const val PHOTO_MAX_DIM_PX = 1080
 
     private val storeMutex = Mutex()
+    private val thumbnailCache: LruCache<String, Bitmap> by lazy {
+        val maxBytes = (Runtime.getRuntime().maxMemory() / 16L)
+            .toInt()
+            .coerceIn(4 * 1024 * 1024, 16 * 1024 * 1024)
+        object : LruCache<String, Bitmap>(maxBytes) {
+            override fun sizeOf(key: String, value: Bitmap): Int =
+                value.allocationByteCount.coerceAtLeast(1)
+        }
+    }
 
     suspend fun saveRecord(
         context: Context,
@@ -116,8 +126,12 @@ object SavedRecordStore {
                 val obj = existingArray.optJSONObject(i) ?: continue
                 val id = obj.optString("id", "")
                 if (id == recordId) {
-                    deleteFileSafely(obj.optString("photoPath", ""))
-                    deleteFileSafely(obj.optString("thumbnailPath", ""))
+                    val photoPath = obj.optString("photoPath", "")
+                    val thumbPath = obj.optString("thumbnailPath", "")
+                    deleteFileSafely(photoPath)
+                    deleteFileSafely(thumbPath)
+                    evictThumbnailCache(photoPath)
+                    evictThumbnailCache(thumbPath)
                 } else {
                     remainingArray.put(obj)
                     parseRecordSafe(obj)?.let(remainingRecords::add)
@@ -141,31 +155,84 @@ object SavedRecordStore {
         null
     }
 
+    fun getCachedThumbnailBitmap(
+        path: String,
+        targetSizePx: Int = THUMB_MAX_DIM_PX
+    ): Bitmap? {
+        if (path.isBlank()) return null
+        val key = thumbnailCacheKey(path, targetSizePx)
+        val cached = thumbnailCache.get(key)
+        if (cached != null && !cached.isRecycled) {
+            return cached
+        }
+        if (cached != null) {
+            thumbnailCache.remove(key)
+        }
+        return null
+    }
+
+    fun getCachedThumbnailWithFallback(
+        primaryPath: String,
+        fallbackPath: String?,
+        targetSizePx: Int
+    ): Bitmap? {
+        return getCachedThumbnailBitmap(primaryPath, targetSizePx)
+            ?: fallbackPath?.let { getCachedThumbnailBitmap(it, targetSizePx) }
+    }
+
+    suspend fun loadThumbnailWithFallback(
+        primaryPath: String,
+        fallbackPath: String?,
+        targetSizePx: Int
+    ): Bitmap? {
+        return loadThumbnailBitmap(path = primaryPath, targetSizePx = targetSizePx)
+            ?: fallbackPath?.let { loadThumbnailBitmap(path = it, targetSizePx = targetSizePx) }
+    }
+
     suspend fun loadThumbnailBitmap(
         path: String,
         targetSizePx: Int = THUMB_MAX_DIM_PX
-    ): Bitmap? = withContext(Dispatchers.IO) {
-        if (path.isBlank()) return@withContext null
-        val file = File(path)
-        if (!file.exists() || !file.isFile) return@withContext null
-        val safeTarget = targetSizePx.coerceAtLeast(64)
-        runCatching {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(file.absolutePath, bounds)
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
-                return@runCatching null
+    ): Bitmap? {
+        if (path.isBlank()) return null
+        getCachedThumbnailBitmap(path, targetSizePx)?.let { return it }
+        return withContext(Dispatchers.IO) {
+            getCachedThumbnailBitmap(path, targetSizePx)?.let { return@withContext it }
+            val file = File(path)
+            if (!file.exists() || !file.isFile) return@withContext null
+            val safeTarget = targetSizePx.coerceAtLeast(64)
+            runCatching {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(file.absolutePath, bounds)
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                    return@runCatching null
+                }
+                var sampleSize = 1
+                val minSide = minOf(bounds.outWidth, bounds.outHeight)
+                while (minSide / (sampleSize * 2) >= safeTarget) {
+                    sampleSize *= 2
+                }
+                val decodeOptions = BitmapFactory.Options().apply {
+                    inSampleSize = sampleSize
+                    inPreferredConfig = Bitmap.Config.RGB_565
+                }
+                BitmapFactory.decodeFile(file.absolutePath, decodeOptions)
+            }.getOrNull()?.also { decoded ->
+                if (!decoded.isRecycled) {
+                    thumbnailCache.put(thumbnailCacheKey(path, targetSizePx), decoded)
+                }
             }
-            var sampleSize = 1
-            val minSide = minOf(bounds.outWidth, bounds.outHeight)
-            while (minSide / (sampleSize * 2) >= safeTarget) {
-                sampleSize *= 2
-            }
-            val decodeOptions = BitmapFactory.Options().apply {
-                inSampleSize = sampleSize
-                inPreferredConfig = Bitmap.Config.RGB_565
-            }
-            BitmapFactory.decodeFile(file.absolutePath, decodeOptions)
-        }.getOrNull()
+        }
+    }
+
+    private fun thumbnailCacheKey(path: String, targetSizePx: Int): String =
+        "$path#${targetSizePx.coerceAtLeast(64)}"
+
+    private fun evictThumbnailCache(path: String) {
+        if (path.isBlank()) return
+        val prefix = "$path#"
+        thumbnailCache.snapshot().keys
+            .filter { it.startsWith(prefix) }
+            .forEach { thumbnailCache.remove(it) }
     }
 
     private fun readJsonArraySafe(file: File): JSONArray {

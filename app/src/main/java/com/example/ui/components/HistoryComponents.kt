@@ -1,6 +1,8 @@
 package com.example.ui.components
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,21 +32,28 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.HistoryViewMode
 import com.example.ui.theme.FelineAuraTheme
 import com.example.util.CalendarYearMonth
 import com.example.util.SavedCatRecord
+import com.example.util.SavedRecordStore
 
 @Composable
 fun HistoryPageHeader(
@@ -281,6 +290,56 @@ private fun HistorySegmentItem(
 }
 
 
+
+@Composable
+fun HistoryThumbnailImage(
+    primaryPath: String,
+    fallbackPath: String?,
+    targetSizePx: Int,
+    contentDescription: String?,
+    placeholderIconSize: Dp,
+    modifier: Modifier = Modifier
+) {
+    val cachedBitmap = remember(primaryPath, fallbackPath, targetSizePx) {
+        SavedRecordStore.getCachedThumbnailWithFallback(
+            primaryPath = primaryPath,
+            fallbackPath = fallbackPath,
+            targetSizePx = targetSizePx
+        )
+    }
+    val thumbnailBitmap by produceState<Bitmap?>(
+        initialValue = cachedBitmap,
+        key1 = primaryPath,
+        key2 = fallbackPath,
+        key3 = targetSizePx
+    ) {
+        if (value == null || value?.isRecycled == true) {
+            value = SavedRecordStore.loadThumbnailWithFallback(
+                primaryPath = primaryPath,
+                fallbackPath = fallbackPath,
+                targetSizePx = targetSizePx
+            )
+        }
+    }
+
+    val bmp = thumbnailBitmap?.takeIf { !it.isRecycled }
+    if (bmp != null) {
+        val imageBitmap = remember(bmp) { bmp.asImageBitmap() }
+        Image(
+            bitmap = imageBitmap,
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Crop,
+            modifier = modifier.fillMaxSize()
+        )
+    } else {
+        Icon(
+            imageVector = Icons.Outlined.Pets,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+            modifier = Modifier.size(placeholderIconSize)
+        )
+    }
+}
 
 @Composable
 fun MissingHistoryPhotoCard(modifier: Modifier = Modifier) {

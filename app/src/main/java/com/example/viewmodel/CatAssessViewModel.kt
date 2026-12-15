@@ -70,15 +70,33 @@ class CatAssessViewModel(
     }
 
     fun analyzeBitmap(bitmap: Bitmap, context: Context? = null) {
+        launchAnalysis(context = context) { bitmap }
+    }
+
+    fun analyzeUri(context: Context, uri: Uri) {
+        launchAnalysis(context = context) { appContext ->
+            val resolvedContext = appContext
+                ?: throw IllegalStateException("Context required to decode URI")
+            com.example.util.ImageProcessor.uriToScaledBitmap(resolvedContext, uri)
+        }
+    }
+
+    private fun launchAnalysis(
+        context: Context?,
+        bitmapLoader: suspend (Context?) -> Bitmap
+    ) {
         activeJob?.cancel()
         context?.applicationContext?.let { lastAppContext = it }
         val appContext = context?.applicationContext ?: lastAppContext
-        lastCapturedBitmap = bitmap
+        lastCapturedBitmap = null
         activeJob = viewModelScope.launch {
-            _uiState.value = CatAssessUiState.Analyzing(bitmap)
             try {
+                val bitmap = bitmapLoader(appContext)
+                lastCapturedBitmap = bitmap
+                _uiState.value = CatAssessUiState.Analyzing(bitmap)
                 val assessment = analyzer.analyze(bitmap)
                 val saved = autoSaveIfValid(appContext, bitmap, assessment)
+                lastCapturedBitmap = null
                 _uiState.value = CatAssessUiState.Result(
                     capturedBitmap = bitmap,
                     assessment = assessment,
@@ -88,44 +106,7 @@ class CatAssessViewModel(
                     showToast(appContext.getString(R.string.toast_record_saved))
                 }
             } catch (e: TimeoutCancellationException) {
-                Log.e(TAG, "Cat assessment timed out after fallback attempt", e)
-                _uiState.value = CatAssessUiState.Error(
-                    capturedBitmap = bitmap,
-                    message = "分析超时，请检查网络后重试。"
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "Cat assessment failed", e)
-                _uiState.value = CatAssessUiState.Error(
-                    capturedBitmap = bitmap,
-                    message = formatAssessmentError(e)
-                )
-            }
-        }
-    }
-
-    fun analyzeUri(context: Context, uri: Uri) {
-        activeJob?.cancel()
-        val appContext = context.applicationContext
-        lastAppContext = appContext
-        activeJob = viewModelScope.launch {
-            try {
-                val bitmap = com.example.util.ImageProcessor.uriToScaledBitmap(appContext, uri)
-                lastCapturedBitmap = bitmap
-                _uiState.value = CatAssessUiState.Analyzing(bitmap)
-                val assessment = analyzer.analyze(bitmap)
-                val saved = autoSaveIfValid(appContext, bitmap, assessment)
-                _uiState.value = CatAssessUiState.Result(
-                    capturedBitmap = bitmap,
-                    assessment = assessment,
-                    isSaved = saved
-                )
-                if (saved) {
-                    showToast(appContext.getString(R.string.toast_record_saved))
-                }
-            } catch (e: TimeoutCancellationException) {
-                Log.e(TAG, "Cat assessment from gallery timed out", e)
+                Log.e(TAG, "Cat assessment timed out", e)
                 _uiState.value = CatAssessUiState.Error(
                     capturedBitmap = lastCapturedBitmap,
                     message = "分析超时，请检查网络后重试。"
@@ -133,7 +114,7 @@ class CatAssessViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Gallery image processing or assessment failed", e)
+                Log.e(TAG, "Cat assessment failed", e)
                 _uiState.value = CatAssessUiState.Error(
                     capturedBitmap = lastCapturedBitmap,
                     message = formatAssessmentError(e)
@@ -336,6 +317,7 @@ class CatAssessViewModel(
     fun openHistory(context: Context) {
         activeJob?.cancel()
         historyJob?.cancel()
+        lastCapturedBitmap = null
         val appContext = context.applicationContext
         _uiState.value = CatAssessUiState.HistoryList(
             records = cachedHistoryRecords,
@@ -430,5 +412,11 @@ class CatAssessViewModel(
         activeJob = null
         lastCapturedBitmap = null
         _uiState.value = CatAssessUiState.Previewing
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        lastCapturedBitmap = null
+        lastAppContext = null
     }
 }

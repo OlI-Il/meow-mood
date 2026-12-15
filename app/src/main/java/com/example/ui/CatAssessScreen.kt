@@ -51,6 +51,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -341,6 +342,17 @@ fun CatAssessScreen(
 
                                 val isShutterEnabled = !isCameraActive || cameraController.isReady
                                 val canSwitchLens = isCameraActive && cameraController.isReady
+                                val sharedCameraPreview = remember {
+                                    movableContentOf {
+                                        CameraPreviewPane(
+                                            controller = cameraController,
+                                            isFlashEnabled = isFlashEnabled,
+                                            isFrontCamera = isFrontCamera,
+                                            onPhotoCaptured = { bitmap -> viewModel.analyzeBitmap(bitmap, context) },
+                                            onCameraError = { msg -> cameraErrorMessage = msg }
+                                        )
+                                    }
+                                }
 
                                 if (isWideScreen) {
                                     Row(
@@ -374,15 +386,7 @@ fun CatAssessScreen(
                                                 onZoomIn = { cameraController.zoomIn() },
                                                 onZoomOut = { cameraController.zoomOut() },
                                                 onResetZoom = { cameraController.resetZoom() },
-                                                cameraContent = {
-                                                    CameraPreviewPane(
-                                                        controller = cameraController,
-                                                        isFlashEnabled = isFlashEnabled,
-                                                        isFrontCamera = isFrontCamera,
-                                                        onPhotoCaptured = { bitmap -> viewModel.analyzeBitmap(bitmap, context) },
-                                                        onCameraError = { msg -> cameraErrorMessage = msg }
-                                                    )
-                                                },
+                                                cameraContent = { sharedCameraPreview() },
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .weight(1f)
@@ -429,15 +433,7 @@ fun CatAssessScreen(
                                             onZoomIn = { cameraController.zoomIn() },
                                             onZoomOut = { cameraController.zoomOut() },
                                             onResetZoom = { cameraController.resetZoom() },
-                                            cameraContent = {
-                                                CameraPreviewPane(
-                                                    controller = cameraController,
-                                                    isFlashEnabled = isFlashEnabled,
-                                                    isFrontCamera = isFrontCamera,
-                                                    onPhotoCaptured = { bitmap -> viewModel.analyzeBitmap(bitmap, context) },
-                                                    onCameraError = { msg -> cameraErrorMessage = msg }
-                                                )
-                                            },
+                                            cameraContent = { sharedCameraPreview() },
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .widthIn(max = 560.dp)

@@ -47,9 +47,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.util.ImageProcessor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
-import kotlin.coroutines.suspendCoroutine
 import kotlin.math.hypot
 
 private const val TAG = "CameraPreviewPane"
@@ -58,6 +58,9 @@ private const val TAG = "CameraPreviewPane"
 class CameraCaptureController {
     internal var captureAction: (() -> Unit)? = null
     internal var setZoomRatioAction: ((Float) -> Unit)? = null
+    internal var activeBindingToken: Any? = null
+    internal var desiredZoomRatio: Float? = null
+    internal var boundLensIsFront: Boolean? = null
 
     var isReady by mutableStateOf(false)
         internal set
@@ -76,7 +79,9 @@ class CameraCaptureController {
     }
 
     fun setZoomRatio(ratio: Float) {
-        setZoomRatioAction?.invoke(ratio.coerceIn(minZoomRatio, maxZoomRatio))
+        val clamped = ratio.coerceIn(minZoomRatio, maxZoomRatio)
+        desiredZoomRatio = clamped
+        setZoomRatioAction?.invoke(clamped)
     }
 
     fun zoomIn() {
@@ -127,6 +132,9 @@ fun CameraPreviewPane(
     var activeCamera by remember { mutableStateOf<Camera?>(null) }
     var focusPoint by remember { mutableStateOf<Offset?>(null) }
     var focusTriggerId by remember { mutableIntStateOf(0) }
+    val bindingToken = remember { Any() }
+    var boundProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    var boundPreview by remember { mutableStateOf<Preview?>(null) }
 
     val previewView = remember {
         PreviewView(context).apply {
@@ -171,19 +179,26 @@ fun CameraPreviewPane(
     }
 
     LaunchedEffect(lifecycleOwner, isFrontCamera) {
+        controller.activeBindingToken = bindingToken
         controller.isReady = false
         controller.setZoomRatioAction = null
         activeCamera = null
+        if (controller.boundLensIsFront != null && controller.boundLensIsFront != isFrontCamera) {
+            controller.desiredZoomRatio = null
+        }
+        controller.boundLensIsFront = isFrontCamera
         try {
-            val cameraProvider = suspendCoroutine<ProcessCameraProvider> { continuation ->
+            val cameraProvider = suspendCancellableCoroutine<ProcessCameraProvider> { continuation ->
                 val future = ProcessCameraProvider.getInstance(context)
                 future.addListener(
                     {
+                        if (!continuation.isActive) return@addListener
                         try {
                             continuation.resume(future.get())
                         } catch (e: Exception) {
                             Log.e(TAG, "Failed to retrieve ProcessCameraProvider", e)
                             currentOnCameraError("无法初始化相机，请从相册选照片。")
+                            continuation.cancel(e)
                         }
                     },
                     ContextCompat.getMainExecutor(context)
@@ -207,10 +222,23 @@ fun CameraPreviewPane(
                 preview,
                 imageCapture
             )
+            boundProvider = cameraProvider
+            boundPreview = preview
             activeCamera = camera
 
             controller.setZoomRatioAction = { targetZoom ->
                 camera.cameraControl.setZoomRatio(targetZoom)
+            }
+
+            controller.desiredZoomRatio?.let { savedZoom ->
+                val zoomState = camera.cameraInfo.zoomState.value
+                val minZ = zoomState?.minZoomRatio ?: 1f
+                val maxZ = zoomState?.maxZoomRatio ?: 1f
+                val restored = savedZoom.coerceIn(minZ, maxZ)
+                controller.desiredZoomRatio = restored
+                if (restored != (zoomState?.zoomRatio ?: 1f)) {
+                    camera.cameraControl.setZoomRatio(restored)
+                }
             }
 
             val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
@@ -232,6 +260,7 @@ fun CameraPreviewPane(
                         val minZoom = zoomState?.minZoomRatio ?: 1f
                         val maxZoom = zoomState?.maxZoomRatio ?: 1f
                         val targetZoom = (currentZoom * detector.scaleFactor).coerceIn(minZoom, maxZoom)
+                        controller.desiredZoomRatio = targetZoom
                         camera.cameraControl.setZoomRatio(targetZoom)
                         return true
                     }
@@ -300,10 +329,14 @@ fun CameraPreviewPane(
                 )
             }
             controller.isReady = true
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Camera binding failed", e)
-            controller.isReady = false
-            controller.setZoomRatioAction = null
+            if (controller.activeBindingToken === bindingToken) {
+                controller.isReady = false
+                controller.setZoomRatioAction = null
+            }
             activeCamera = null
             currentOnCameraError("相机暂不可用，可从左下角相册选照片。")
         }
@@ -311,13 +344,22 @@ fun CameraPreviewPane(
 
     DisposableEffect(Unit) {
         onDispose {
-            controller.captureAction = null
-            controller.setZoomRatioAction = null
-            controller.isReady = false
-            activeCamera = null
-            runCatching {
-                ProcessCameraProvider.getInstance(context).get().unbindAll()
+            if (controller.activeBindingToken === bindingToken) {
+                controller.captureAction = null
+                controller.setZoomRatioAction = null
+                controller.isReady = false
+                controller.activeBindingToken = null
             }
+            activeCamera = null
+            val preview = boundPreview
+            val provider = boundProvider
+            if (provider != null && preview != null) {
+                runCatching {
+                    provider.unbind(preview, imageCapture)
+                }
+            }
+            boundPreview = null
+            boundProvider = null
         }
     }
 
